@@ -135,4 +135,4 @@ Portfolio: https://rohannargundkar.github.io/
 
 ## License
 
-MIT, see `LICENSE` (add it from GitHub: *Add file → Create new file → name it `LICENSE` → choose a template*).
+This project is licensed under the [MIT License](LICENSE).
