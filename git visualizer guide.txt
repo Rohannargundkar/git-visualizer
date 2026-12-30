@@ -1,0 +1,967 @@
+================================================================================
+                    BEGINNER'S GUIDE TO GIT USING gv.py
+                      (The Git Visualizer CLI Tool)
+================================================================================
+
+Target setup : Windows 10/11, PowerShell (Windows Terminal), Git for Windows,
+               Python 3, and the rich library.
+Tool file    : gv.py (single Python file kept outside your Git repositories).
+
+
+================================================================================
+1. WHAT IS GIT, AND HOW DOES gv.py HELP YOU?
+================================================================================
+
+WHAT IS GIT?
+------------
+Git is a version control system -- think of it like a smart "save game" machine
+for a project folder.
+
+Instead of keeping confusing copies like:
+    project_final.py
+    project_final_v2.py
+    project_really_final.py
+
+Git saves snapshots (called "commits") of your files inside a hidden .git folder.
+With Git you can:
+  - Record your progress with short messages explaining what changed.
+  - Try out new ideas on separate timelines (called "branches") without breaking
+    your working version.
+  - Combine finished work back together (called "merging").
+  - Undo mistakes or temporarily set unfinished edits aside ("restore"/"stash").
+
+Git tracks your files across THREE main areas:
+  1. Working Folder  -- the normal files you see and edit in your editor.
+  2. Staging Area    -- a "draft box" (also called the index) where you place
+                        changes you want in your next snapshot.
+  3. Repository      -- the permanent history of saved commits inside .git.
+
+HOW THE GIT VISUALIZER (gv.py) HELPS YOU
+----------------------------------------
+Regular Git commands are famous for being quiet or cryptic. When a command
+fails or does nothing, beginners often cannot tell WHY.
+
+gv.py wraps around real Git commands and adds X-ray vision:
+  1. It checks Git's state BEFORE running your command (so it remembers what
+     your repo looked like before anything changed).
+  2. It runs the REAL Git command and checks whether it succeeded or failed.
+  3. It draws a decision tree showing the choices Git could have taken, and
+     marks the exact path that actually happened with "<== TAKEN".
+  4. It highlights output with colours using the rich library:
+       - Bold green  : lines containing "<== TAKEN" (the path that happened)
+       - Dim grey    : lines with tree characters (├, └, │) not taken
+       - Normal text : headings, Git's real output, warnings, Before/After,
+                       and the commit graph
+  5. It prints Before / After status for commands that change files or branches,
+     so you can literally watch status codes change (for example "??" to "A ").
+  6. It ALWAYS prints the commit graph at the end using:
+         git log --graph --oneline --all --decorate
+     so you can see every commit, every branch pointer, and where HEAD is.
+
+Note: gv.py does NOT simulate Git. Every command you run through gv.py makes
+real changes to your repository (including destructive ones like "restore" and
+"branch -d"). Read the warnings carefully!
+
+
+================================================================================
+2. BLOCK DIAGRAM: THE WHOLE PROCESS
+================================================================================
+
+PART A -- HOW gv.py PROCESSES EVERY COMMAND
+-------------------------------------------
+
+  +------------------------------------------------------+
+  |  You type in PowerShell (inside a Git repository):   |
+  |      python ..\gv.py <command> [arguments]           |
+  +------------------------------------------------------+
+                             |
+                             v
+  +------------------------------------------------------+
+  |  Main Dispatch Section (reads sys.argv[1:])          |
+  |  Checks cmd = args[0], argument count, and flags.    |
+  +------------------------------------------------------+
+           |                        |                     |
+    (missing arg)          (supported form)       (other / unknown form)
+           |                        |                     |
+           v                        v                     v
+  +----------------+   +--------------------------+  +-----------------------+
+  | Print one-line |   | Call show_<command>()    |  | run_passthrough(args) |
+  | Usage message  |   |                          |  | Prints: "No tree for  |
+  | and exit (1).  |   | Step A: Ask Git BEFORE   |  | this command yet"     |
+  +----------------+   |   running the command    |  | and runs real Git     |
+                       |   (exists? staged? etc.) |  | command normally.     |
+                       |                          |  +-----------------------+
+                       | Step B: Run REAL Git     |              |
+                       |   command & record code  |              |
+                       |   + stdout + stderr.     |              |
+                       |                          |              |
+                       | Step C: Print decision   |              |
+                       |   tree with "<== TAKEN"  |              |
+                       |   (rich colours), real   |              |
+                       |   Git output, notes, and |              |
+                       |   Before/After status.   |              |
+                       +--------------------------+              |
+                                    |                            |
+                                    +-------------+--------------+
+                                                  |
+                                                  v
+                       +---------------------------------------------------+
+                       |  Always printed at the end:                       |
+                       |  Commit graph:                                    |
+                       |  git log --graph --oneline --all --decorate       |
+                       +---------------------------------------------------+
+
+
+PART B -- HOW YOUR FILES MOVE THROUGH GIT (THE 8 COMMANDS)
+----------------------------------------------------------
+
+  +------------------+     git add <file>      +----------------+
+  |                  | ----------------------> |                |
+  |  Working Folder  |                         |  Staging Area  |
+  | (edited/new files| <---------------------- |   (index /     |
+  |  you work on)    |  git restore --staged   |   draft box)   |
+  |                  |         <file>          |                |
+  +------------------+                         +----------------+
+     ^   |       ^                                     |
+     |   |       |                                     | git commit -m "msg"
+     |   |       | git restore <file>                  v
+     |   |       | (DISCARDS edits!)           +-------------------------+
+     |   |       +-----------------------------|   Repository History    |
+     |   |                                     |   (.git commit graph)   |
+     |   | git stash (tracked changes only)    |                         |
+     |   +-----------------> +-------------+   |  - branch / branch -d   |
+     |                       |    Stash    |   |  - switch <name>        |
+     +---------------------- | (temp shelf)|   |  - merge <name>         |
+          git stash pop      +-------------+   +-------------------------+
+
+  Read-only helper anywhere in the flow:
+    - git status      : shows what sits in Working Folder vs Staging Area
+    - git branch      : lists local branches (current marked with *)
+    - git stash list  : lists saved stash entries
+
+
+================================================================================
+3. DETAILED ENVIRONMENT SETUP (WINDOWS 10/11 + POWERSHELL)
+================================================================================
+
+STEP 1: Install Git for Windows
+-------------------------------
+  1. Download Git for Windows from: https://git-scm.com/download/win
+  2. Run the installer. The default options are fine for beginners.
+     (Tip: on the "Adjusting the name of the initial branch" screen, choosing
+     "main" is standard; gv.py works with either "main" or "master".)
+  3. Open Windows Terminal (PowerShell) and verify:
+         git --version
+     You should see something like: git version 2.xx.x.windows.x
+
+STEP 2: Install Python 3
+------------------------
+  1. Download Python 3 from: https://www.python.org/downloads/windows/
+  2. IMPORTANT: On the first screen of the installer, check the box:
+         [x] Add python.exe to PATH
+  3. Finish installing, then CLOSE and REOPEN Windows Terminal.
+  4. Verify:
+         python --version
+     You should see: Python 3.x.x
+     (If "python" is not recognized or opens the Microsoft Store, try "py"
+     instead -- e.g. "py --version", "py -m pip install rich", "py ..\gv.py".)
+
+STEP 3: Install the "rich" library
+----------------------------------
+  In PowerShell, run:
+      pip install rich
+
+  Verify it installed properly:
+      python -c "import rich; print('rich is ready!')"
+
+  You should see: rich is ready!
+
+STEP 4: Save gv.py OUTSIDE your Git repositories
+------------------------------------------------
+  Why outside? If you place gv.py inside a repo you are testing, Git will see
+  "?? gv.py" as an untracked file, which makes commands like switch, status,
+  and commit treat the repo as having uncommitted changes.
+
+  Save it on your Desktop:
+      notepad $HOME\Desktop\gv.py
+
+  Paste the complete gv.py code, press Ctrl+S to save (Notepad uses UTF-8 by
+  default so box/tree characters work), and close Notepad.
+
+STEP 5: Set your Git identity (one time per PC)
+-----------------------------------------------
+  Git attaches a name and email to every commit you create:
+      git config --global user.name "Your Name"
+      git config --global user.email "you@example.com"
+
+  (You can skip "--global" if you only want to set it inside one repo.)
+
+STEP 6: Create a safe practice repository
+-----------------------------------------
+  Run these commands in PowerShell:
+      cd $HOME\Desktop
+      mkdir gv-test
+      cd gv-test
+      git init -b main
+
+  Now your layout looks like this:
+      Desktop\
+      ├── gv.py        <-- the visualizer script
+      └── gv-test\     <-- your practice Git repo (where you run commands)
+
+  Because gv.py is one folder above gv-test, you run it like this:
+      python ..\gv.py <command>
+
+  From any OTHER Git repo on your PC, pass the full path:
+      python $HOME\Desktop\gv.py <command>
+
+STEP 7: Important PowerShell tip for creating test files
+--------------------------------------------------------
+  Avoid creating text files with ">" in Windows PowerShell 5.1, because ">"
+  saves them as UTF-16 which Git treats as binary files. Use this instead:
+      Set-Content a.txt "line 1" -Encoding ascii
+
+  To delete a file in PowerShell:
+      Remove-Item u.txt
+
+STEP 8: Quick troubleshooting
+-----------------------------
+  - Weird symbols instead of ├ └ │?
+    Run inside Windows Terminal (not legacy cmd.exe). gv.py already calls
+    sys.stdout.reconfigure(encoding="utf-8") to handle tree characters.
+  - "fatal: not a git repository"?
+    Make sure you cd'd into a folder where you ran "git init" (like gv-test).
+  - "ModuleNotFoundError: No module named 'rich'"?
+    Run "python -m pip install rich" using the exact same Python command
+    ("python" or "py") that you use to run gv.py.
+  - Colours not showing?
+    Run inside Windows Terminal with PowerShell (not redirected to a file).
+
+
+================================================================================
+4. LIST OF GIT COMMANDS COVERED BY gv.py
+================================================================================
+
+  #   Command form(s) with visual support       What it shows
+  --- ----------------------------------------- --------------------------------
+  1   switch <name>                             Branch check, edits, allow/block
+  2   add <file>   (not "add .")                Missing vs new vs modified file
+  3   commit -m "<msg>"                         Staged vs unstaged vs clean
+  4   status                                    Staged, unstaged, untracked
+  5   branch                                    List branches (no tree)
+      branch <name>                             Create branch vs already exists
+      branch -d <name>                          Delete merged vs refused
+  6   merge <name>                              Up-to-date, FF, merge, conflict
+  7   restore <file>                            Discard unstaged edits (warning)
+      restore --staged <file>                   Unstage file (keeps edits)
+  8   stash                                     Save tracked changes aside
+      stash pop                                 Restore top stash / conflict
+      stash list                                List stashes (no tree)
+
+OTHER COMMANDS / FORMS (PASSTHROUGH):
+  Any other command or flag form -- such as "add .", "commit -am 'msg'",
+  "branch -D name", "switch -c name", "log -n 1", or "diff" -- prints:
+      No tree for this command yet
+  then runs the real Git command normally, and still shows the commit graph
+  at the bottom. Missing required arguments (like "branch -d" with no name)
+  print a one-line Usage message instead of crashing.
+
+  NOTE: Don't worry if your default branch is named "master" instead of "main"
+  -- gv.py never hard-codes either name.
+
+
+================================================================================
+5. QUICK CHEAT SHEET: READING STATUS CODES & THE COMMIT GRAPH
+================================================================================
+
+BEFORE / AFTER STATUS CODES (from "git status --short" / "--porcelain")
+Each changed file shows a 2-character code:  [Column 1][Column 2] filename
+  - Column 1 = Staging Area (ready for next commit)
+  - Column 2 = Working Folder (local edits NOT staged yet)
+
+  Code          Meaning
+  ------------  --------------------------------------------------------------
+  ?? file.txt   Untracked (brand-new file Git is not watching yet)
+  A  file.txt   Added (new file is staged and ready to commit)
+  M  file.txt   Modified and STAGED (ready to commit)
+   M file.txt   Modified, UNSTAGED (leading space = not staged yet)
+  MM file.txt   Modified AND staged, PLUS newer unstaged edits on top
+  UU file.txt   Merge conflict (both sides changed the same lines)
+  (clean, nothing changed)   No staged, unstaged, or untracked changes
+
+COMMIT GRAPH SYMBOLS (from "git log --graph --oneline --all --decorate")
+  * 14d3e7e (HEAD -> main) first
+    *       = a commit snapshot
+    14d3e7e = short unique ID (hash) of that commit
+    HEAD    = where you are standing right now
+    -> main = you are on branch "main" (if no arrow, HEAD is detached)
+    |  /  \ = branch lines splitting apart and merging back together
+
+
+================================================================================
+6. COMMAND-BY-COMMAND GUIDE
+================================================================================
+
+--------------------------------------------------------------------------------
+COMMAND 1: status
+--------------------------------------------------------------------------------
+Supported form:
+    python ..\gv.py status
+
+WHAT IT DOES:
+  Shows a snapshot of your project right now without changing any files. It
+  tells you which branch you are on and classifies every change into three
+  buckets: Staged, Unstaged, and Untracked.
+
+WHERE TO USE IT:
+  - Anytime you feel lost and want to know what you have edited.
+  - Right before "add", "commit", "switch", "merge", or "stash".
+  - After running a command to double-check what happened.
+
+HOW gv.py SHOWS YOU THE RESULT:
+  - Prints the header with your current branch name (or "(detached HEAD)").
+  - Asks "Is anything changed?"
+      * No  -> Clean, nothing to commit -> End
+      * Yes -> Three INDEPENDENT lines (more than one can light up green at
+               the same time!):
+                 - Staged changes (ready to commit)
+                 - Unstaged changes (edited, not added)
+                 - Untracked files (new, git not watching)
+  - Note: Because status is read-only, it does NOT print Before/After lines.
+  - Prints Git's normal status output underneath, then the commit graph.
+
+EXAMPLE:
+  Setup (one staged edit, one newer unstaged edit, one brand-new file):
+      Set-Content a.txt "line 2" -Encoding ascii
+      python ..\gv.py add a.txt
+      Set-Content a.txt "line 3" -Encoding ascii
+      Set-Content u.txt "hello" -Encoding ascii
+      python ..\gv.py status
+
+  Sample output from gv.py:
+      git status   (current branch: main)
+      Is anything changed?
+      ├── No  -> Clean, nothing to commit -> End
+      └── Yes -> Which kinds of changes exist?   <== TAKEN
+          ├── Staged changes (ready to commit)   <== TAKEN
+          ├── Unstaged changes (edited, not added)   <== TAKEN
+          └── Untracked files (new, git not watching)   <== TAKEN
+
+      Git output:
+      On branch main
+      Changes to be committed:
+        (use "git restore --staged <file>..." to unstage)
+          modified:   a.txt
+
+      Changes not staged for commit:
+        (use "git add <file>..." to update what will be committed)
+        (use "git restore <file>..." to discard changes in working directory)
+          modified:   a.txt
+
+      Untracked files:
+        (use "git add <file>..." to include in what will be committed)
+          u.txt
+
+      Commit graph:
+      * 14d3e7e (HEAD -> main) first
+
+
+--------------------------------------------------------------------------------
+COMMAND 2: add
+--------------------------------------------------------------------------------
+Supported form:
+    python ..\gv.py add <file>
+    (Single file only. "add ." runs in passthrough mode without a tree.)
+
+WHAT IT DOES:
+  Copies the current version of a single file into Git's Staging Area (the
+  draft box) so it will be included in your next commit. It does NOT create a
+  commit yet.
+
+WHERE TO USE IT:
+  - Right after creating a brand-new file so Git starts tracking it.
+  - After editing an existing tracked file, to select it for the next commit.
+  - After fixing a merge conflict, to mark the file resolved.
+
+HOW gv.py SHOWS YOU THE RESULT:
+  - Checks BEFORE running: does the file exist on disk or is Git tracking it?
+    Is it untracked ("??")? Does it have unstaged edits?
+  - Decision tree paths:
+      * Not found / not tracked -> Error: file not found -> End
+      * New (untracked)         -> New (untracked) -> Copy into staging area
+      * Tracked with edits      -> Stage the updated file -> End
+      * Tracked, no edits       -> Nothing new to stage (already clean or staged)
+  - If the file exists but Git refuses (e.g. ignored by .gitignore), prints a
+    helpful note under the tree.
+  - Shows Before: and After: status (e.g. "?? a.txt" turning into "A  a.txt",
+    or " M a.txt" turning into "M  a.txt"), then Git output and commit graph.
+
+EXAMPLE:
+  Command (adding a brand-new untracked file):
+      Set-Content a.txt "line 1" -Encoding ascii
+      python ..\gv.py add a.txt
+
+  Sample output from gv.py:
+      git add a.txt
+      Does 'a.txt' exist or is it tracked?
+      ├── No  -> Error: file not found -> End
+      └── Yes -> Is it a new (untracked) file?   <== TAKEN
+          ├── Yes -> New (untracked) -> Copy into staging area -> End   <== TAKEN
+          └── No  -> Does it have unstaged changes?
+              ├── Yes -> Stage the updated file -> End
+              └── No  -> Nothing new to stage (already clean or staged) -> End
+
+      Git output:
+      (no output)
+
+      Before: ?? a.txt
+      After:  A  a.txt
+
+      Commit graph:
+      (no commits yet)
+
+  Other quick things to try:
+      python ..\gv.py add missing.txt    -> Error: file not found
+      python ..\gv.py add a.txt          -> Nothing new to stage (already staged)
+
+
+--------------------------------------------------------------------------------
+COMMAND 3: commit
+--------------------------------------------------------------------------------
+Supported form:
+    python ..\gv.py commit -m "<message>"
+    (Always wrap the message in quotes. Other forms like "commit -am" run in
+    passthrough mode without a tree.)
+
+WHAT IT DOES:
+  Takes everything currently sitting in the Staging Area and saves it as a
+  permanent snapshot (commit) in the repository history, labelled with your
+  short message. Moves the current branch pointer forward to the new commit.
+
+  KEY BEGINNER LESSON: commit only saves STAGED changes (files you ran "add"
+  on), NOT unstaged edits or untracked files.
+
+WHERE TO USE IT:
+  - Whenever you finish one logical piece of work (a feature, a bug fix, a
+    small step you want to be able to come back to).
+  - Before switching branches or merging, so your work is safely saved.
+
+HOW gv.py SHOWS YOU THE RESULT:
+  - Checks BEFORE running whether there are staged, unstaged, or untracked
+    changes using "git status --porcelain".
+  - Decision tree paths:
+      * Staged + succeeded       -> Snapshot saved -> Move branch pointer -> End
+      * Staged + failed          -> Commit failed (check git output below) -> End
+      * Not staged, but edits or
+        untracked files exist    -> Nothing committed: run add first -> End
+      * Nothing changed at all   -> Nothing to commit (working folder is clean)
+  - Shows Before: and After: status (for a successful commit, staged files
+    disappear and After becomes "(clean, nothing changed)"), Git output, and
+    the updated commit graph.
+
+EXAMPLE A (classic beginner mistake -- forgetting to run add first):
+  Command:
+      Set-Content a.txt "line 1" -Encoding ascii
+      python ..\gv.py commit -m "too early"
+
+  Sample output from gv.py:
+      git commit -m "too early"
+      Are there any staged changes?
+      ├── Yes -> Did git create the commit?
+      │   ├── Yes -> Snapshot saved -> Move branch pointer -> End
+      │   └── No  -> Commit failed (check git output below) -> End
+      └── No  -> Are there unstaged or untracked changes?   <== TAKEN
+          ├── Yes -> Nothing committed: run add first -> End   <== TAKEN
+          └── No  -> Nothing to commit (working folder is clean) -> End
+
+      Git output:
+      On branch main
+      ...
+      nothing added to commit but untracked files present (use "git add" to track)
+
+      Before: ?? a.txt
+      After:  ?? a.txt
+
+EXAMPLE B (successful commit after "add a.txt"):
+  Command:
+      python ..\gv.py add a.txt
+      python ..\gv.py commit -m "first"
+
+  Sample output from gv.py:
+      git commit -m "first"
+      Are there any staged changes?
+      ├── Yes -> Did git create the commit?   <== TAKEN
+      │   ├── Yes -> Snapshot saved -> Move branch pointer -> End   <== TAKEN
+      │   └── No  -> Commit failed (check git output below) -> End
+      └── No  -> Are there unstaged or untracked changes?
+          ├── Yes -> Nothing committed: run add first -> End
+          └── No  -> Nothing to commit (working folder is clean) -> End
+
+      Git output:
+      [main (root-commit) 14d3e7e] first
+       1 file changed, 1 insertion(+)
+       create mode 100644 a.txt
+
+      Before: A  a.txt
+      After:  (clean, nothing changed)
+
+      Commit graph:
+      * 14d3e7e (HEAD -> main) first
+
+
+--------------------------------------------------------------------------------
+COMMAND 4: branch
+--------------------------------------------------------------------------------
+Supported forms:
+    python ..\gv.py branch             (list local branches -- no tree)
+    python ..\gv.py branch <name>      (create a new branch at current commit)
+    python ..\gv.py branch -d <name>   (safe delete -- refuses if unmerged)
+
+WHAT IT DOES:
+  A branch is simply a movable name tag pointing to a commit.
+  - "branch"          lists all local branches (the current one has a "*").
+  - "branch <name>"   creates a new branch pointing at your current commit.
+                      IMPORTANT: it does NOT switch you onto the new branch.
+  - "branch -d <name>" safely deletes a branch pointer ONLY if its commits are
+                      already merged into HEAD. (DESTRUCTIVE: removes the
+                      local branch pointer permanently if Git allows it.)
+
+WHERE TO USE IT:
+  - Create a branch before building a new feature or running an experiment,
+    so "main" stays safe and clean.
+  - List branches to check what timelines exist.
+  - Delete an old feature branch after merging it to keep things tidy.
+
+HOW gv.py SHOWS YOU THE RESULT:
+  - Plain "branch": prints the list of branches (or a note if there are no
+    commits yet) and the commit graph. No tree needed.
+  - "branch <name>": asks if the branch already exists:
+      * Yes -> Error: branch already exists -> End
+      * No  -> Create '<name>' at current commit (does NOT switch HEAD) -> End
+      (Prints a note if the repo has zero commits, since Git cannot create a
+      branch before the first commit.)
+  - "branch -d <name>": checks existence, whether it is the current branch,
+    and whether it is merged into HEAD (using "git merge-base --is-ancestor"):
+      * Missing    -> Error: branch not found -> End
+      * Current    -> Refused: cannot delete the branch you are on -> End
+      * Merged     -> Branch deleted -> End
+      * Unmerged   -> Refused: unmerged commits ('git branch -D' would force it)
+    Note: gv.py does NOT offer "-D" (force delete) directly as a tree, keeping
+    the tool safe for beginners.
+
+EXAMPLE A (create a branch):
+  Command:
+      python ..\gv.py branch feature
+
+  Sample output from gv.py:
+      git branch feature
+      Does branch 'feature' already exist?
+      ├── Yes -> Error: branch already exists -> End
+      └── No  -> Create 'feature' at current commit (does NOT switch HEAD) -> End   <== TAKEN
+
+      Git output:
+      (created branch 'feature')
+
+      Commit graph:
+      * 14d3e7e (HEAD -> main, feature) first
+
+  Notice how HEAD still points to main, NOT feature!
+
+EXAMPLE B (try to delete an unmerged branch):
+  Command (after committing on feature and switching back to main):
+      python ..\gv.py branch -d feature
+
+  Sample output from gv.py:
+      git branch -d feature
+      Does branch 'feature' exist?
+      ├── No  -> Error: branch not found -> End
+      └── Yes -> Is it the current branch?   <== TAKEN
+          ├── Yes -> Refused: cannot delete the branch you are on -> End
+          └── No  -> Is it merged into HEAD?   <== TAKEN
+              ├── Yes -> Branch deleted -> End
+              └── No  -> Refused: unmerged commits ('git branch -D' would force it) -> End   <== TAKEN
+
+      Git output:
+      error: the branch 'feature' is not fully merged
+      ...
+
+  Other quick things to try:
+      python ..\gv.py branch             -> lists "* main" and "feature"
+      python ..\gv.py branch feature     -> Error: branch already exists
+      python ..\gv.py branch -d main     -> Refused: cannot delete current branch
+      python ..\gv.py branch -d feature  -> (after merging) Branch deleted
+
+
+--------------------------------------------------------------------------------
+COMMAND 5: switch
+--------------------------------------------------------------------------------
+Supported form:
+    python ..\gv.py switch <name>
+
+WHAT IT DOES:
+  Moves HEAD onto another existing local branch and updates your working folder
+  files to match that branch's latest commit. If you have uncommitted edits
+  that would be overwritten by the switch, Git stops to protect your work.
+
+WHERE TO USE IT:
+  - Right after "branch <name>", to actually move onto the new branch.
+  - To jump back to "main" to check stable code or merge work in.
+  - To move between two tasks/branches while working on a project.
+
+HOW gv.py SHOWS YOU THE RESULT:
+  - Checks BEFORE running: does branch exist? Are you already on it? Are there
+    any uncommitted changes?
+  - Decision tree paths:
+      * Missing branch        -> Error: branch not found -> End
+      * Already on it         -> Nothing to do -> End
+      * Clean folder          -> Move HEAD to <name> -> Replace files -> End
+      * Uncommitted + allowed -> Carry changes over -> End
+      * Uncommitted + refused -> Stop: commit first -> End
+  - Shows Git's real output, Before/After status (notice how safe edits stay
+    present in After), and the commit graph where "HEAD -> ..." moves!
+
+EXAMPLE A (clean switch to feature):
+  Command:
+      python ..\gv.py switch feature
+
+  Sample output from gv.py:
+      git switch feature
+      Does branch 'feature' exist?
+      ├── No  -> Error: branch not found -> End
+      └── Yes -> Already on this branch?   <== TAKEN
+          ├── Yes -> Nothing to do -> End
+          └── No  -> Any uncommitted changes?   <== TAKEN
+              ├── Yes -> Did git allow the switch?
+              │   ├── No  -> Stop: commit first -> End
+              │   └── Yes -> Carry changes over -> End
+              └── No  -> Move HEAD to feature -> Replace files -> End   <== TAKEN
+
+      Git output:
+      Switched to branch 'feature'
+
+      Before: (clean, nothing changed)
+      After:  (clean, nothing changed)
+
+      Commit graph:
+      * 14d3e7e (HEAD -> feature, main) first
+
+EXAMPLE B (blocked switch -- uncommitted edit would be overwritten):
+  Suppose a.txt differs between main and clash, and you edit a.txt on main
+  without committing, then run:
+      python ..\gv.py switch clash
+
+  Sample output from gv.py:
+      git switch clash
+      Does branch 'clash' exist?
+      ├── No  -> Error: branch not found -> End
+      └── Yes -> Already on this branch?   <== TAKEN
+          ├── Yes -> Nothing to do -> End
+          └── No  -> Any uncommitted changes?   <== TAKEN
+              ├── Yes -> Did git allow the switch?   <== TAKEN
+              │   ├── No  -> Stop: commit first -> End   <== TAKEN
+              │   └── Yes -> Carry changes over -> End
+              └── No  -> Move HEAD to clash -> Replace files -> End
+
+      Git output:
+      error: Your local changes to the following files would be overwritten by checkout:
+          a.txt
+      Please commit your changes or stash them before you switch branches.
+      Aborting
+
+      Before:  M a.txt
+      After:   M a.txt
+
+
+--------------------------------------------------------------------------------
+COMMAND 6: merge
+--------------------------------------------------------------------------------
+Supported form:
+    python ..\gv.py merge <name>
+    (Runs "git merge --no-edit <name>" so no text editor pops up for the
+    default merge commit message.)
+
+WHAT IT DOES:
+  Brings commits from <name> INTO the branch you are currently on (HEAD).
+  Depending on the commit history, Git does one of four things:
+    1. Already up to date : HEAD already contains all commits from <name>.
+    2. Fast-forward       : No new commits on HEAD since splitting, so Git
+                            simply slides the branch pointer forward.
+    3. Real merge commit  : Both branches moved forward on different work, so
+                            Git combines them into a brand-new commit with two
+                            parents.
+    4. Merge conflict     : Both branches changed the SAME lines of a file, so
+                            Git pauses and asks you to pick which version wins.
+
+WHERE TO USE IT:
+  - Switch to "main" first, then run "merge feature" to bring your finished
+    feature branch back into main.
+  - Before deleting a finished branch with "branch -d".
+
+HOW gv.py SHOWS YOU THE RESULT:
+  - Checks BEFORE running (important because history changes after merging!):
+    does <name> exist? Already on it? Uncommitted changes? Uses
+    "git merge-base --is-ancestor" in both directions to classify history.
+  - Decision tree paths:
+      * Missing branch   -> Error: branch not found -> End
+      * Same branch      -> Nothing to merge (same branch) -> End
+      * Dirty + blocked  -> Blocked by uncommitted changes? (commit or stash first)
+      * Target in HEAD   -> Already up to date -> End
+      * HEAD in target   -> Fast-forward: just move the pointer -> End
+      * Diverged, clean  -> Merge commit created -> End
+      * Diverged, clash  -> Stopped: fix files, then add + commit, or run
+                            'git merge --abort' -> End
+  - Note: If you had uncommitted edits but Git still managed to merge safely,
+    gv.py prints a note under the tree.
+  - Shows Before/After status (conflicts show "UU <file>"), Git output, and
+    the commit graph (you can visually see the diamond shape for a real merge!).
+
+EXAMPLE A (fast-forward merge):
+  Suppose feature has a new commit "add f" on top of main, and you are on main:
+      python ..\gv.py merge feature
+
+  Sample output from gv.py:
+      git merge feature
+      Does branch 'feature' exist?
+      ├── No  -> Error: branch not found -> End
+      └── Yes -> Already on 'feature'?   <== TAKEN
+          ├── Yes -> Nothing to merge (same branch) -> End
+          └── No  -> Any uncommitted changes?   <== TAKEN
+              ├── Yes -> Blocked by uncommitted changes? (commit or stash first)
+              └── Check history (git merge-base --is-ancestor)   <== TAKEN
+                  ├── Target is ancestor of HEAD -> Already up to date -> End
+                  ├── HEAD is ancestor of target -> Fast-forward: just move the pointer -> End   <== TAKEN
+                  └── Neither -> Diverged: real merge -> Conflict?
+                      ├── No  -> Merge commit created -> End
+                      └── Yes -> Stopped: fix files, then add + commit, or run 'git merge --abort' -> End
+
+      Git output:
+      Updating 14d3e7e..776ce82
+      Fast-forward
+       f.txt | 1 +
+       1 file changed, 1 insertion(+)
+       create mode 100644 f.txt
+
+      Before: (clean, nothing changed)
+      After:  (clean, nothing changed)
+
+EXAMPLE B (diverged merge with conflict):
+  Suppose main and clash both edited the same line in a.txt differently:
+      python ..\gv.py merge clash
+
+  Taken path ends at:
+      └── Yes -> Stopped: fix files, then add + commit, or run 'git merge --abort' -> End   <== TAKEN
+
+  Before: (clean, nothing changed)
+  After:  UU a.txt
+
+  How to recover from a conflict:
+    Option 1 (cancel):  git merge --abort
+    Option 2 (resolve): open a.txt, remove <<<< ==== >>>> markers and keep the
+                        lines you want, then run:
+                            python ..\gv.py add a.txt
+                            python ..\gv.py commit -m "resolve merge conflict"
+
+
+--------------------------------------------------------------------------------
+COMMAND 7: restore
+--------------------------------------------------------------------------------
+Supported forms:
+    python ..\gv.py restore <file>            (discard unstaged edits)
+    python ..\gv.py restore --staged <file>   (unstage file; keeps your edits)
+
+WHAT IT DOES:
+  Undoes changes, in two VERY different ways:
+  - "restore <file>"          throws away unstaged edits in your Working Folder
+                              and resets the file back to the staged/committed
+                              version.  *** DESTRUCTIVE: CANNOT BE UNDONE! ***
+  - "restore --staged <file>" takes a file OUT of the Staging Area and puts it
+                              back into the Working Folder as unstaged. SAFE:
+                              your edits are NOT deleted.
+
+WHERE TO USE IT:
+  - Use "restore --staged <file>" when you accidentally ran "add" on a file
+    you did not want in the next commit yet.
+  - Use "restore <file>" only when you are 100% sure you want to throw away
+    unsaved/uncommitted experimental edits in a tracked file.
+
+HOW gv.py SHOWS YOU THE RESULT:
+  - For "restore <file>": checks if the file is tracked and has unstaged edits.
+      * Not tracked   -> Error: untracked or not found (nothing to restore)
+      * Has edits     -> Edits DISCARDED (cannot be undone!) -> End
+                         (also prints a clear WARNING line below the tree!)
+      * No edits      -> Nothing to restore -> End
+  - For "restore --staged <file>": checks if column 1 of porcelain status shows
+    staged changes.
+      * Staged        -> Moved back to unstaged (edits kept) -> End
+      * Not staged    -> Nothing to unstage -> End
+      (Prints a note if the repo has zero commits yet, because there is no HEAD
+      to unstage against.)
+  - Shows Before: and After: status (for example "M  a.txt" -> " M a.txt" when
+    unstaging, or "MM a.txt" -> "M  a.txt" when discarding unstaged edits).
+
+EXAMPLE A (safe unstage -- keeps your edits):
+  Command:
+      python ..\gv.py restore --staged a.txt
+
+  Sample output from gv.py:
+      git restore --staged a.txt
+      Is 'a.txt' staged?
+      ├── Yes -> Moved back to unstaged (edits kept) -> End   <== TAKEN
+      └── No  -> Nothing to unstage -> End
+
+      Git output:
+      (no output)
+
+      Before: M  a.txt
+      After:   M a.txt
+
+EXAMPLE B (destructive discard -- throws away unstaged edits):
+  Command:
+      python ..\gv.py restore a.txt
+
+  Sample output from gv.py:
+      git restore a.txt
+      Is 'a.txt' tracked by git?
+      ├── No  -> Error: untracked or not found (nothing to restore) -> End
+      └── Yes -> Does it have unstaged edits?   <== TAKEN
+          ├── Yes -> Edits DISCARDED (cannot be undone!) -> End   <== TAKEN
+          └── No  -> Nothing to restore -> End
+
+      WARNING: Unstaged edits in 'a.txt' were permanently DISCARDED. This cannot be undone.
+
+      Git output:
+      (no output)
+
+      Before: MM a.txt
+      After:  M  a.txt
+
+
+--------------------------------------------------------------------------------
+COMMAND 8: stash
+--------------------------------------------------------------------------------
+Supported forms:
+    python ..\gv.py stash        (save tracked changes onto a temporary shelf)
+    python ..\gv.py stash pop    (bring back the newest stash and remove it)
+    python ..\gv.py stash list   (show saved stashes -- no tree)
+
+WHAT IT DOES:
+  Think of the stash as a temporary desk drawer for unfinished work.
+  - "stash"      takes your modified TRACKED files (staged or unstaged), saves
+                 them aside, and leaves your tracked working folder clean.
+                 IMPORTANT: Untracked files are NOT stashed by default -- they
+                 stay right where they are.
+  - "stash pop"  takes the most recent item off the top of the stash drawer and
+                 re-applies it to your folder. If it applies cleanly, Git drops
+                 that stash entry; if there is a conflict, Git KEEPS the stash
+                 so you do not lose your work.
+  - "stash list" prints every saved stash (newest is stash@{0}).
+
+WHERE TO USE IT:
+  - You are halfway through an edit on "main" and need to switch branches or
+    run a merge right away, without making a messy half-finished commit.
+  - Once you finish on the other branch, switch back and run "stash pop".
+
+HOW gv.py SHOWS YOU THE RESULT:
+  - For "stash": checks if there are any tracked changes (lines in porcelain
+    status that do NOT start with "??").
+      * Tracked changes exist -> Saved aside -> Tracked folder back to clean
+      * No tracked changes    -> No local changes to save -> End
+    Always prints: "Note: Untracked files are NOT stashed by default (they stay
+    in your folder)."
+    Shows Before/After status (you can watch " M a.txt" disappear while
+    "?? u2.txt" stays!).
+  - For "stash pop": checks if "git stash list" is non-empty before running.
+      * No stash         -> Error: no stash entries found -> End
+      * Applied cleanly  -> Changes restored and stash dropped -> End
+      * Conflict / error -> Conflict/error: stash is kept (fix files manually)
+  - For "stash list": prints "git stash list", the saved entries (or
+    "(no stashes saved)"), and the commit graph.
+    (Fun fact: in the commit graph you can actually see refs/stash appear when
+    work is stashed, and vanish after a clean pop!)
+
+EXAMPLE A (save tracked edit while an untracked file stays behind):
+  Command:
+      Set-Content u2.txt "keep me" -Encoding ascii
+      Set-Content a.txt "wip" -Encoding ascii
+      python ..\gv.py stash
+
+  Sample output from gv.py:
+      git stash
+      Any tracked changes (staged or unstaged)?
+      ├── Yes -> Saved aside -> Tracked folder back to clean -> End   <== TAKEN
+      └── No  -> No local changes to save -> End
+
+      Note: Untracked files are NOT stashed by default (they stay in your folder).
+
+      Git output:
+      Saved working directory and index state WIP on main: ba67eec main edit
+
+      Before:  M a.txt
+      ?? u2.txt
+      After:  ?? u2.txt
+
+EXAMPLE B (bring stashed work back cleanly):
+  Command:
+      python ..\gv.py stash pop
+
+  Sample output from gv.py:
+      git stash pop
+      Is there a stash?
+      ├── No  -> Error: no stash entries found -> End
+      └── Yes -> Restore top stash -> Conflict (or blocked)?   <== TAKEN
+          ├── No  -> Changes restored and stash dropped -> End   <== TAKEN
+          └── Yes -> Conflict/error: stash is kept (fix files manually) -> End
+
+      Git output:
+      ...
+      Dropped refs/stash@{0} (...)
+
+      Before: ?? u2.txt
+      After:   M a.txt
+      ?? u2.txt
+
+  Other quick things to try:
+      python ..\gv.py stash list   -> shows stash@{0} (or "(no stashes saved)")
+      python ..\gv.py stash pop    -> (when empty) Error: no stash entries found
+
+
+================================================================================
+7. TYPICAL BEGINNER WORKFLOW (PUTTING IT ALL TOGETHER)
+================================================================================
+
+  1. Check where you are:         python ..\gv.py status
+  2. Create a safe branch:        python ..\gv.py branch my-feature
+  3. Move onto that branch:       python ..\gv.py switch my-feature
+  4. Edit files, then check:      python ..\gv.py status
+  5. Stage each file you want:    python ..\gv.py add file.txt
+     (Oops? Unstage safely:       python ..\gv.py restore --staged file.txt)
+  6. Save a snapshot:             python ..\gv.py commit -m "add my feature"
+  7. Need to jump away mid-edit?  python ..\gv.py stash
+     Come back later:             python ..\gv.py stash pop
+  8. Switch back to main:         python ..\gv.py switch main
+  9. Combine your work:           python ..\gv.py merge my-feature
+ 10. Clean up the old branch:     python ..\gv.py branch -d my-feature
+
+Always read the green "<== TAKEN" path, the Before/After status lines, and the
+commit graph at the bottom -- after a few practice runs, Git's mental model
+clicks into place!
+
+
+================================================================================
+8. SAFETY REMINDERS
+================================================================================
+
+  - gv.py runs REAL Git commands on your actual repository.
+  - Practice in a throwaway folder (like Desktop\gv-test) until comfortable.
+  - Two commands in gv.py are DESTRUCTIVE:
+      * restore <file>    : permanently discards unstaged edits (no undo).
+      * branch -d <name>  : permanently deletes the local branch pointer (safe
+                            only because Git refuses if commits are unmerged).
+  - gv.py deliberately avoids force flags (like "branch -D" or "reset --hard")
+    so beginners are less likely to lose work by accident.
+  - Never put gv.py inside a repo you are testing -- keep it in a parent folder
+    like Desktop\gv.py.
+
+================================================================================
+                                 END OF GUIDE
+================================================================================
